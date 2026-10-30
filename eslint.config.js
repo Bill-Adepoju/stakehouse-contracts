@@ -6,13 +6,21 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig(
-  globalIgnores(['node_modules/', 'dist/', 'reports/', 'coverage/']),
+  globalIgnores([
+    'node_modules/',
+    'dist/',
+    'reports/',
+    'coverage/',
+    'artifacts/',
+    'cache/',
+    'types/',
+  ]),
   eslint.configs.recommended,
   tseslint.configs.strictTypeChecked,
   tseslint.configs.stylisticTypeChecked,
   {
     languageOptions: {
-      globals: globals.node,
+      globals: { ...globals.node, ...globals.mocha },
       parserOptions: {
         projectService: true,
         tsconfigRootDir: import.meta.dirname,
