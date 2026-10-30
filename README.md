@@ -1,73 +1,98 @@
-# qa-template
+# stakehouse-contracts
 
-[![ci](https://github.com/Bill-Adepoju/qa-template/actions/workflows/ci.yml/badge.svg)](https://github.com/Bill-Adepoju/qa-template/actions/workflows/ci.yml)
+[![ci](https://github.com/Bill-Adepoju/stakehouse-contracts/actions/workflows/ci.yml/badge.svg)](https://github.com/Bill-Adepoju/stakehouse-contracts/actions/workflows/ci.yml)
 
-The GitHub template every test repo in this portfolio starts from, so all of them share one set of
-conventions: TypeScript, linting, conventional commits, CI and report publishing.
+A peer-to-peer bet escrow in Solidity and the tests that prove it holds people's money
+safely: 38 tests, 100% line coverage, gas statistics and a clean Slither run.
 
 ## What it tests
 
-The template's own toolchain, so a repo created from it starts green:
+`BetEscrow` lets two players stake the same amount of ETH on a bet. The owner, standing in
+for a results oracle, records the winner, and the winner withdraws both stakes. If nobody
+settles the bet by its deadline, each player takes their own stake back.
 
-- formatting (Prettier), linting (ESLint, type-aware) and type checking (TypeScript, strict)
-- commit messages follow [Conventional Commits](https://www.conventionalcommits.org/)
-- `uniqueId()`, the shared test-data helper, has unit tests
+| Area           | Covered                                                                       |
+| -------------- | ----------------------------------------------------------------------------- |
+| Happy path     | create → join → settle → withdraw; the escrow holds both stakes while pending |
+| Validation     | zero stake, past deadline, unequal stake (lower and higher), joining own bet  |
+| Access control | only the owner settles, only the winner withdraws, ownership transfer         |
+| Deadlines      | settle 1 s before vs exactly at the deadline; refund exactly at vs 1 s before |
+| Refunds        | both players, unjoined bet, double refund, strangers, settled bets            |
+| Reentrancy     | a malicious contract re-enters `withdraw` and `refund` and is paid only once  |
+| Failure        | a winner that rejects ETH gets `TransferFailed` and can claim later           |
+| Events         | every event checked with its exact arguments                                  |
 
 ## Run it
 
 ```sh
 npm ci
-npm run lint && npm run typecheck && npm test
+npm test            # 38 tests
+npm run report      # coverage + gas → reports/
 ```
 
-To start a new repo: **Use this template** on GitHub, then copy
-[`docs/README_TEMPLATE.md`](docs/README_TEMPLATE.md) over this README.
+`npm run slither` runs static analysis (needs Python with `slither-analyzer` and `solc-select`
+set to 0.8.30).
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-  dev[git commit] -->|husky| hooks[lint-staged + commitlint]
-  hooks --> pr[Pull request]
-  pr --> ci[ci.yml: commitlint, format, lint, typecheck, test]
-  main[push to main] --> pages[pages.yml]
-  pages --> idx[reports index] --> gh[GitHub Pages]
+  A[Player A] -- createBet + stake --> E[(BetEscrow)]
+  B[Player B] -- joinBet + equal stake --> E
+  O[Owner / oracle] -- settle winner<br/>before deadline --> E
+  E -- withdraw 2× stake --> W[Winner]
+  E -- refund own stake<br/>from deadline --> A
+  E -- refund own stake<br/>from deadline --> B
 ```
+
+```mermaid
+stateDiagram-v2
+  [*] --> Open: createBet
+  Open --> Matched: joinBet
+  Matched --> Settled: settle (owner, before deadline)
+  Settled --> Paid: withdraw (winner)
+  Open --> Open: refund A (from deadline)
+  Matched --> Matched: refund A / B (from deadline)
+```
+
+Test helpers live in `contracts/test/`: `ReentrancyAttacker`, a malicious player, and
+`VulnerableVault`, a deliberately broken contract used to prove the attacker works.
 
 ## CI
 
-| Workflow | Runs                                                  | When              |
-| -------- | ----------------------------------------------------- | ----------------- |
-| `ci`     | commitlint (PRs), format check, lint, typecheck, test | every PR and push |
-| `pages`  | builds `reports/index.html`, publishes `reports/`     | push to `main`    |
+| Workflow | Runs                                                                  | When              |
+| -------- | --------------------------------------------------------------------- | ----------------- |
+| `ci`     | commitlint, format, typecheck, lint, tests + coverage gate (95%), gas | every PR and push |
+| `ci`     | Slither, failing on any finding                                       | every PR and push |
+| `pages`  | coverage and gas reports to GitHub Pages                              | push to `main`    |
 
-Repos made from this template add a `nightly` workflow for `@regression` at 02:00 UTC. `@smoke`
-tests run on every PR.
-
-**Retries** are for infrastructure flake only (`retries: { runMode: 1, openMode: 0 }`). A test that
-needs a retry to pass is a bug to fix, not a pass.
+No retries: contract tests run on an in-process chain, so a failure is always real.
 
 ## Reports
 
-Live at **https://bill-adepoju.github.io/qa-template/**. In this repo the page only lists report
-folders; in the test repos it links real HTML reports.
+Live at **https://bill-adepoju.github.io/stakehouse-contracts/**: `coverage/` (line by line)
+and `gas/` (gas per function).
 
 ## Design decisions
 
-- **Node 24 LTS, not Node 20.** Node 20 reached end of life in April 2026, and current ESLint,
-  commitlint and lint-staged need Node 22.12 or newer. Node 24 is supported until April 2028.
-- **TypeScript runs directly, with no build step.** Node 24 strips types natively, so scripts and
-  tests run as `.ts` files. `erasableSyntaxOnly` keeps out the few TS features (enums, namespaces)
-  that would need compiling.
-- **Type-aware linting (`strictTypeChecked`).** It catches unhandled promises and unsafe `any`,
-  the bugs that make tests flaky or falsely green, and plain linting can't see types.
-- **Prettier formats, ESLint finds problems.** `eslint-config-prettier` turns off ESLint's style
-  rules so the two tools never argue.
-- **Commit rules are checked twice.** Husky checks commits locally, but `--no-verify` skips hooks,
-  so CI runs commitlint over every commit in a PR as well.
-- **Reports go to Pages, not to git.** `reports/` is git-ignored and published as a Pages artifact,
-  so history stays small and the report always matches the commit that produced it.
-- **`uniqueId()` lives in the template.** Every test creates its own data, and every repo needs the
-  same collision-safe naming (`qa_<timestamp>_<rand>`).
-- **LF line endings everywhere** (`.gitattributes`). Work happens on Windows and CI runs on Linux;
-  without this, Prettier would flag every file in CI.
+- **Pull payments.** The winner calls `withdraw`; the contract never pushes ETH to anyone.
+  A player whose wallet rejects ETH can't block anyone else, and is tested to be able to
+  claim later.
+- **Checks-effects-interactions, plus `ReentrancyGuard`.** State changes before any ETH is
+  sent, and the guard is a second line of defence. The reentrancy tests attack both
+  `withdraw` and `refund`.
+- **Prove the attacker before trusting it.** The same attacker drains `VulnerableVault`.
+  Without that, "the attack failed" could just mean the attacker was broken.
+- **One clear timing rule.** Settle while `now < deadline`, refund once `now >= deadline`, so
+  there is never a moment when both or neither is allowed. Tests pin both sides of the
+  boundary to the exact second with `setNextBlockTimestamp`.
+- **Custom errors with arguments.** Cheaper than revert strings, and tests assert the exact
+  error and its values, not just "it reverted".
+- **Hardhat 3, using its built-in coverage and gas stats.** `solidity-coverage` and
+  `hardhat-gas-reporter` only support Hardhat 2. Hardhat 3 has both natively; a small script
+  adds the coverage gate Hardhat lacks.
+- **Slither must be clean.** Every reviewed finding is suppressed inline, with the reason
+  written next to it: `block.timestamp` for hour-long deadlines, and `.call` that only ever
+  pays the verified caller.
+- **Fixtures with snapshots.** `loadFixture` builds each scenario once and rewinds the chain
+  for every test, so tests are isolated and the suite runs in under a second.
