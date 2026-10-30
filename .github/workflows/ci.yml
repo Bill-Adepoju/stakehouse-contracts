@@ -8,29 +8,24 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same branch cancels the older, now-irrelevant run.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  quality:
+  test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
-          # Full history so commitlint can read every commit in the PR.
           fetch-depth: 0
-
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: npm
-
       - run: npm ci
 
-      # Hooks can be skipped locally (--no-verify), so CI enforces commit rules too.
       - name: Commit messages follow conventional commits
         if: github.event_name == 'pull_request'
         run: >
@@ -40,6 +35,45 @@ jobs:
           --verbose
 
       - run: npm run format:check
+      - run: npm run typecheck # compiles the contracts and generates their types first
       - run: npm run lint
-      - run: npm run typecheck
-      - run: npm test
+
+      - name: Tests with coverage
+        run: npm run coverage
+      - name: Coverage gate (95% lines)
+        run: node scripts/check-coverage.ts
+
+      - name: Gas report
+        run: npm run gas
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: coverage-and-gas
+          path: |
+            coverage/html
+            reports/gas
+          retention-days: 14
+
+  slither:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install OpenZeppelin sources
+        run: npm ci --ignore-scripts
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install Slither and solc 0.8.30
+        run: |
+          pip install slither-analyzer==0.11.6 solc-select==1.2.0
+          solc-select install 0.8.30
+          solc-select use 0.8.30
+      # Fails on any finding. Reviewed findings are suppressed inline with a reason.
+      - name: Slither
+        run: npm run slither

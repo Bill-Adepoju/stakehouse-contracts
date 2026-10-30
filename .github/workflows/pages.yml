@@ -1,7 +1,6 @@
 name: pages
 
-# Publishes reports/ to GitHub Pages. Repos made from this template add their test
-# steps before "Build reports index" so real reports land in reports/<name>/.
+# Publishes the coverage and gas reports to GitHub Pages on every push to main.
 
 on:
   push:
@@ -34,10 +33,14 @@ jobs:
 
       - run: npm ci
 
-      # Test/report steps go here in each repo, writing into reports/<name>/.
+      - name: Coverage and gas reports
+        run: npm run report
 
+      # Raw gas JSON stays out of the published site.
       - name: Build reports index
-        run: npm run reports:index
+        run: |
+          rm -rf reports/raw
+          npm run reports:index
 
       - uses: actions/configure-pages@v6
 
