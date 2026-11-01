@@ -12,3 +12,9 @@ reports/
 .DS_Store
 Thumbs.db
 *.log
+
+# Hardhat build output, generated types and coverage
+artifacts/
+cache/
+types/
+coverage/
